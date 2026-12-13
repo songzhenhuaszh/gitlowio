@@ -1,0 +1,10 @@
+/build/
+/dist/
+/.idea/
+/.gradle/
+*.iml
+*.class
+*.log
+*.editing
+.DS_Store
+Thumbs.db

@@ -1,0 +1,104 @@
+<idea-plugin>
+    <id>com.lowiogit.guard</id>
+    <name>Low-IO Git Guard (低 IO Git 助手)</name>
+    <version>1.0.7</version>
+    <vendor>Local Dev Tools</vendor>
+
+    <description><![CDATA[
+    <p>专为企业/银行内网 Windows 环境（兼容 <b>IntelliJ IDEA</b> 与 <b>Rebased</b>）设计的低 IO Git 插件。插件不会控制终端扫描策略。</p>
+    <ul>
+      <li><b>可选低 IO 设置</b>：关闭后台定时 Fetch、关闭 VcsLog 全量磁盘索引、关闭切窗口自动全盘扫盘、将并发 Fetch 线程限制为 1。</li>
+      <li><b>低 IO 快速提交/推送面板</b>：调用配置的 Git，保留仓库 hooks 和签名，支持勾选文件、单文件 Diff 预览、UTF-8 提交说明与上游分支推送。</li>
+      <li><b>单分支低 IO 拉取</b>：仅执行 <code>git pull --no-tags</code> 拉取当前分支，避免扫全量历史分支与标签。</li>
+      <li><b>一键优化系统 Git</b>：内置按仓库或全局开启 Windows <code>core.untrackedCache</code> / <code>core.fscache</code> 等低 IO 参数。</li>
+    </ul>
+    ]]></description>
+
+    <!-- 兼容 IntelliJ IDEA 2023.3+ 及所有版本 Rebased（不设上限 until-build 以避免升级后失效） -->
+    <idea-version since-build="233.0"/>
+
+    <!-- 仅依赖最基础的 platform 模块，IDEA Community / Ultimate / Rebased 全部通用 -->
+    <depends>com.intellij.modules.platform</depends>
+    <depends optional="true" config-file="git-integration.xml">Git4Idea</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <applicationService serviceImplementation="com.lowiogit.LowIoSettingsState"/>
+        <postStartupActivity implementation="com.lowiogit.LowIoStartupActivity"/>
+        <notificationGroup id="Low-IO Git Guard" displayType="BALLOON"/>
+    </extensions>
+
+    <actions>
+        <group id="LowIoGitGuard.MenuGroup"
+               text="Low-IO Git (低 IO)"
+               description="按需预览、提交与合并"
+               popup="true">
+            <add-to-group group-id="VcsGroups" anchor="first"/>
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+
+            <action id="LowIoGitGuard.QuickCommit"
+                    class="com.lowiogit.QuickCommitAction"
+                    text="快速暂存 / 提交 / 推送 (Git CLI)..."
+                    icon="AllIcons.Actions.Commit"
+                    description="通过 Git CLI 快速勾选文件执行 add / commit / push，按需加载差异">
+                <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift K"/>
+            </action>
+
+            <action id="LowIoGitGuard.Repository"
+                    class="com.lowiogit.RepositoryAction"
+                    text="本地分支 / 提交历史 / Stash..."
+                    description="按需查看本地分支、最近提交和 Stash"/>
+
+            <action id="LowIoGitGuard.FileHistory"
+                    class="com.lowiogit.FileHistoryAction"
+                    text="查看文件历史 (Low-IO Git)...">
+                <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+                <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            </action>
+
+            <action id="LowIoGitGuard.StageCurrentFile"
+                    class="com.lowiogit.StageCurrentFileAction"
+                    text="仅暂存当前/选中文件 (Git CLI / git add)"
+                    icon="AllIcons.General.Add"
+                    description="通过 Git CLI 暂存当前打开或选中的文件">
+                <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+                <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            </action>
+
+            <action id="LowIoGitGuard.SingleBranchPull"
+                    class="com.lowiogit.SingleBranchPullAction"
+                    text="仅拉取当前分支 (低 IO / --no-tags)"
+                    icon="AllIcons.Actions.Download"
+                    description="串行仅拉取当前分支，不扫描全部分支与 Tag"/>
+
+            <action id="LowIoGitGuard.MergeAndResolve"
+                    class="com.lowiogit.LowIoMergeAction"
+                    text="合并分支 / 解决冲突 (Git CLI + 三栏合并)..."
+                    icon="AllIcons.Vcs.Merge"
+                    description="使用 Git CLI 合并分支，冲突时调用 IDEA 原生三栏可视化合并窗口解决"/>
+
+            <separator/>
+
+            <action id="LowIoGitGuard.StatusAndToggle"
+                    class="com.lowiogit.LowIoStatusAction"
+                    text="低 IO 开关与状态..."
+                    icon="AllIcons.Actions.Lightning"
+                    description="查看当前低 IO 防护状态，可选接管快捷键，停用时恢复 IDE 设置快照"/>
+
+            <action id="LowIoGitGuard.ApplySystemGitConfig"
+                    class="com.lowiogit.ApplySystemGitConfigAction"
+                    text="配置本机 Git 低 IO 参数 (untrackedCache/fscache)"
+                    description="选择仓库级或全局 Git 缓存设置"/>
+        </group>
+
+        <!-- 顶部主工具栏直达按钮（同时兼容 New UI 与 Classic UI） -->
+        <group id="LowIoGitGuard.ToolbarGroup" text="Low-IO Git Toolbar" popup="false">
+            <add-to-group group-id="MainToolbarRight" anchor="first"/>
+            <add-to-group group-id="MainToolBar" anchor="last"/>
+            <reference ref="LowIoGitGuard.SingleBranchPull"/>
+            <reference ref="LowIoGitGuard.StageCurrentFile"/>
+            <reference ref="LowIoGitGuard.QuickCommit"/>
+            <reference ref="LowIoGitGuard.MergeAndResolve"/>
+            <reference ref="LowIoGitGuard.StatusAndToggle"/>
+        </group>
+    </actions>
+</idea-plugin>

@@ -4,12 +4,13 @@ import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
-import com.intellij.ui.components.JBScrollPane;
 import javax.swing.*;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.Font;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.util.function.Consumer;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -19,7 +20,10 @@ final class ChangeReviewDialog extends DialogWrapper {
     private final Path root;
     private final List<GitCliRunner.ChangedFile> files;
     private final JComboBox<GitCliRunner.DiffKind> kind = new JComboBox<>(GitCliRunner.DiffKind.values());
-    private final JTextArea text = new JTextArea();
+    private final CommitDiffPanel text;
+    private final DiffCache cache;
+    private final String branch;
+    private volatile boolean closed;
     private final JLabel position = new JLabel();
     private final JButton previous = new JButton("上一文件");
     private final JButton next = new JButton("下一文件");
@@ -30,15 +34,38 @@ final class ChangeReviewDialog extends DialogWrapper {
     private int page;
     private String content;
 
-    ChangeReviewDialog(Project project, Path root, List<GitCliRunner.ChangedFile> files, GitCliRunner.DiffKind initial) {
+    static void bindSingleFile(JTable table, Consumer<GitCliRunner.ChangedFile> open) {
+        table.setToolTipText("双击文件名打开独立对比。右键移动到变更列表。");
+        table.addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                if (!table.isEnabled() || !SwingUtilities.isLeftMouseButton(e) || e.getClickCount() != 2) return;
+                int row = table.rowAtPoint(e.getPoint());
+                int col = table.columnAtPoint(e.getPoint());
+                if (row < 0 || col < 0 || table.convertColumnIndexToModel(col) != 2) return;
+                var model = (ChangedFileTableModel) table.getModel();
+                open.accept(model.at(table.convertRowIndexToModel(row)));
+            }
+        });
+    }
+
+    ChangeReviewDialog(Project project, Path root, String branch, DiffCache cache,
+                       List<GitCliRunner.ChangedFile> files, GitCliRunner.DiffKind initial) {
+        this(project, root, branch, cache, files, initial, System.nanoTime());
+    }
+
+    private ChangeReviewDialog(Project project, Path root, String branch, DiffCache cache,
+                               List<GitCliRunner.ChangedFile> files, GitCliRunner.DiffKind initial, long opened) {
         super(project, true);
         this.project = project;
         this.root = root;
+        this.branch = branch;
+        this.cache = cache;
+        text = new CommitDiffPanel(project);
         this.files = List.copyOf(files);
         kind.setSelectedItem(initial);
         setModal(false);
         init();
-        load(0);
+        load(0, false, opened);
     }
 
     @Override protected Action[] createActions() { return new Action[]{getCancelAction()}; }
@@ -48,43 +75,65 @@ final class ChangeReviewDialog extends DialogWrapper {
         panel.setPreferredSize(new Dimension(900, 540));
         var bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
         for (JComponent control : new JComponent[]{previous, next, kind, refresh, back, more, position}) bar.add(control);
-        previous.addActionListener(e -> load(index - 1));
-        next.addActionListener(e -> load(index + 1));
-        kind.addActionListener(e -> load(index));
-        refresh.addActionListener(e -> load(index));
+        previous.addActionListener(e -> load(index - 1, false));
+        next.addActionListener(e -> load(index + 1, false));
+        kind.addActionListener(e -> load(index, false));
+        refresh.addActionListener(e -> load(index, true));
         back.addActionListener(e -> display(page - 1));
         more.addActionListener(e -> display(page + 1));
-        text.setEditable(false);
-        text.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
         panel.add(bar, BorderLayout.NORTH);
-        panel.add(new JBScrollPane(text), BorderLayout.CENTER);
-        panel.add(new JLabel("打开时的勾选清单。按需读取磁盘或暂存区，未保存的编辑不在其中。单文件差异上限 8 MiB。"), BorderLayout.SOUTH);
+        panel.add(text, BorderLayout.CENTER);
+        panel.add(new JLabel("按需读取磁盘或暂存区，未保存的编辑不在其中。单文件差异上限 8 MiB。"), BorderLayout.SOUTH);
         return panel;
     }
 
-    private void load(int i) {
+    @Override protected void dispose() {
+        closed = true;
+        text.close();
+        super.dispose();
+    }
+
+    private void load(int i, boolean force) {
+        load(i, force, System.nanoTime());
+    }
+
+    private void load(int i, boolean force, long start) {
         index = i;
         var file = files.get(i);
         var mode = (GitCliRunner.DiffKind) kind.getSelectedItem();
-        setTitle("核对勾选 Diff  ·  " + (i + 1) + " / " + files.size() + "  ·  " + file.path);
+        var timing = new DiffTiming(start, true, mode);
+        setTitle(files.size() == 1 ? "文件差异  ·  " + file.path
+                : "核对勾选 Diff  ·  " + (i + 1) + " / " + files.size() + "  ·  " + file.path);
+        previous.setVisible(files.size() > 1);
+        next.setVisible(files.size() > 1);
         for (JComponent control : new JComponent[]{previous, next, kind, refresh, back, more}) control.setEnabled(false);
         position.setText("");
         content = "";
         text.setText("正在读取…");
         new Task.Backgroundable(project, "核对文件差异", false) {
-            private String result;
+            private DiffPreview result;
             @Override public void run(ProgressIndicator indicator) {
-                try { result = GitCliRunner.reviewDiff(root, file, mode); }
-                catch (Exception e) { result = "读取失败  " + e; }
+                try {
+                    if (force) cache.clear();
+                    result = cache.load(root, branch, file, mode, () -> !closed, true, timing);
+                }
+                catch (Exception e) { result = DiffPreview.text("读取失败  " + e); }
             }
             @Override public void onSuccess() {
                 if (isDisposed() || project.isDisposed()) return;
-                content = result;
+                if (result == null) return;
                 kind.setEnabled(true);
                 refresh.setEnabled(true);
                 previous.setEnabled(index > 0);
                 next.setEnabled(index + 1 < files.size());
-                display(0);
+                boolean paired = result.paired();
+                back.setVisible(!paired);
+                more.setVisible(!paired);
+                if (paired) text.display(result, timing);
+                else {
+                    content = result.fallback();
+                    display(0, timing);
+                }
             }
         }.queue();
     }
@@ -95,10 +144,13 @@ final class ChangeReviewDialog extends DialogWrapper {
     }
 
     private void display(int value) {
+        display(value, new DiffTiming(System.nanoTime(), true, (GitCliRunner.DiffKind) kind.getSelectedItem()));
+    }
+
+    private void display(int value, DiffTiming timing) {
         page = value;
         int pages = Math.max(1, (content.length() + PAGE - 1) / PAGE);
-        text.setText(content.substring(boundary(page * PAGE), boundary((page + 1) * PAGE)));
-        text.setCaretPosition(0);
+        text.displayText(content.substring(boundary(page * PAGE), boundary((page + 1) * PAGE)), timing);
         position.setText((page + 1) + " / " + pages);
         back.setEnabled(page > 0);
         more.setEnabled(page + 1 < pages);

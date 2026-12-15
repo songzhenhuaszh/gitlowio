@@ -7,10 +7,8 @@ import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.ui.Messages;
 
 import java.nio.file.Path;
-import java.util.List;
 
 /**
  * Git 合并分支 & 冲突解决统一入口：
@@ -39,21 +37,19 @@ public class LowIoMergeAction extends AnAction implements DumbAware {
         new Task.Backgroundable(project, "低 IO 检查分支与合并状态...", false) {
             private Path repoRoot;
             private String currentBranch;
-            private List<String> conflicts;
-            private boolean merging;
+            private GitCliRunner.ConflictView view;
             private GitCliRunner.MergeSession session;
-            private List<String> branches;
+            private java.util.Map<String, GitCliRunner.BranchTip> branches;
             private String errorMsg;
 
             @Override
             public void run(ProgressIndicator indicator) {
                 try {
                     repoRoot = QuickCommitAction.findRepoRootWithFallback(contextPath, project);
-                    session = GitCliRunner.mergeSession(repoRoot);
+                    view = GitCliRunner.conflictView(repoRoot);
+                    session = view.session();
                     currentBranch = session.branch();
-                    conflicts = GitCliRunner.listConflictedFiles(repoRoot);
-                    merging = session.merging();
-                    if (conflicts.isEmpty() && !merging) {
+                    if (view.files().isEmpty() && !session.active()) {
                         branches = GitCliRunner.listMergeableBranches(repoRoot, currentBranch);
                     }
                 } catch (Throwable t) {
@@ -67,32 +63,30 @@ public class LowIoMergeAction extends AnAction implements DumbAware {
                     Notifier.error(project, "无法启动低 IO 合并", errorMsg);
                     return;
                 }
-                if (merging || (conflicts != null && !conflicts.isEmpty())) {
-                    new ConflictResolveDialog(project, repoRoot, currentBranch).show();
+                if (session.active() || !view.files().isEmpty()) {
+                    new ConflictResolveDialog(project, repoRoot, currentBranch, view).show();
                     return;
                 }
                 if (branches == null || branches.isEmpty()) {
                     Notifier.info(project, "没有可合并的分支", "当前仓库未找到除 " + currentBranch + " 之外的其他分支。");
                     return;
                 }
-                String[] arr = branches.toArray(new String[0]);
-                String chosen = Messages.showEditableChooseDialog(
-                        "请选择或输入要合并到当前分支 [" + currentBranch + "] 的来源分支（Git 执行）：",
-                        "低 IO 合并分支 (git merge)",
-                        Messages.getQuestionIcon(),
-                        arr,
-                        arr[0],
-                        null
-                );
-                if (chosen == null || chosen.trim().isEmpty()) {
+                var dialog = new MergeBranchDialog(project, repoRoot, currentBranch, branches);
+                if (!dialog.showAndGet()) {
                     return;
                 }
-                runMergeAsync(project, repoRoot, session, chosen.trim());
+                var tip = dialog.selectedBranch();
+                if (tip == null) {
+                    return;
+                }
+                runMergeAsync(project, repoRoot, session, tip, dialog.selectedOptions());
             }
         }.queue();
     }
 
-    private void runMergeAsync(Project project, Path repoRoot, GitCliRunner.MergeSession session, String sourceBranch) {
+    private void runMergeAsync(Project project, Path repoRoot, GitCliRunner.MergeSession session,
+                               GitCliRunner.BranchTip source, GitCliRunner.MergeOptions options) {
+        String sourceBranch = source.label();
         String currentBranch = session.branch();
         new Task.Backgroundable(project, "Git 合并 " + sourceBranch + " -> " + currentBranch + "...", false) {
             private GitCliRunner.MergeExecResult result;
@@ -101,7 +95,8 @@ public class LowIoMergeAction extends AnAction implements DumbAware {
             @Override
             public void run(ProgressIndicator indicator) {
                 try {
-                    result = GitCliRunner.mergeBranch(repoRoot, sourceBranch, session);
+                    EditorSave.saveRepository(repoRoot);
+                    result = GitCliRunner.mergeBranch(repoRoot, source, session, options);
                 } catch (Throwable t) {
                     errorMsg = t.getMessage();
                 }
@@ -118,7 +113,7 @@ public class LowIoMergeAction extends AnAction implements DumbAware {
                                 "合并产生 " + result.conflictedFiles.size() + " 个冲突",
                                 "已为你打开低 IO 三栏冲突解决面板。"
                         );
-                        new ConflictResolveDialog(project, repoRoot, currentBranch).show();
+                        new ConflictResolveDialog(project, repoRoot, currentBranch, result.view).show();
                     } else {
                         Notifier.info(
                                 project,

@@ -7,6 +7,7 @@ import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.Messages;
 
 import java.nio.file.Path;
 
@@ -41,9 +42,10 @@ public class SingleBranchPullAction extends AnAction implements DumbAware {
             public void run(ProgressIndicator indicator) {
                 try {
                     repoRoot = QuickCommitAction.findRepoRootWithFallback(contextPath, project);
+                    EditorSave.saveRepository(repoRoot);
                     result = GitCliRunner.singleBranchPull(repoRoot, indicator::isCanceled);
                 } catch (Throwable t) {
-                    errorMsg = t.getMessage();
+                    errorMsg = t.getMessage() == null ? t.toString() : t.getMessage();
                 }
             }
 
@@ -55,8 +57,10 @@ public class SingleBranchPullAction extends AnAction implements DumbAware {
 
             @Override
             public void onSuccess() {
+                if (project.isDisposed()) return;
                 if (errorMsg != null) {
                     Notifier.error(project, "低 IO 拉取失败", errorMsg);
+                    Messages.showErrorDialog(project, errorMsg, "低 IO 拉取失败");
                 } else if (result != null) {
                     if (result.hasConflicts) {
                         Notifier.warn(

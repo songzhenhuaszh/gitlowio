@@ -1,5 +1,7 @@
 package com.lowiogit;
 
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.WriteIntentReadAction;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -19,6 +21,13 @@ final class EditorSave {
         }
     }
 
+    // 工具窗口从后台任务调用。先在 EDT 完成文档操作，再进入 Git 工作树锁。
+    private static void onEditorThread(Runnable task) {
+        var app = ApplicationManager.getApplication();
+        if (app.isDispatchThread()) saveContext().accept(task);
+        else app.invokeAndWait(() -> saveContext().accept(task), ModalityState.defaultModalityState());
+    }
+
     static void saveRepository(java.nio.file.Path root) {
         save(root, null);
     }
@@ -28,7 +37,9 @@ final class EditorSave {
     }
 
     private static void save(java.nio.file.Path root, java.util.Set<java.nio.file.Path> selected) {
-        saveContext().accept(() -> {
+        long start = System.nanoTime();
+        int[] savedCount = {0};
+        onEditorThread(() -> {
             var manager = FileDocumentManager.getInstance();
             for (var doc : manager.getUnsavedDocuments()) {
                 var file = manager.getFile(doc);
@@ -36,14 +47,19 @@ final class EditorSave {
                 if (selected == null ? !file.toNioPath().startsWith(root) : !selected.contains(file.toNioPath())) continue;
                 manager.saveDocument(doc);
                 if (manager.isDocumentUnsaved(doc)) throw new IllegalStateException("文件未保存: " + file.getPath());
+                savedCount[0]++;
             }
         });
+        long elapsed = System.nanoTime() - start;
+        if (savedCount[0] > 0 || elapsed >= 50_000_000L) {
+            GitActivity.recordPhase("SAVE", "editor-save", elapsed, "saved=" + savedCount[0]);
+        }
     }
 
     static void requireSaved(java.nio.file.Path root, java.util.List<String> selected) {
         var paths = new java.util.HashSet<java.nio.file.Path>();
         selected.forEach(p -> paths.add(root.resolve(p)));
-        saveContext().accept(() -> {
+        onEditorThread(() -> {
             var manager = FileDocumentManager.getInstance();
             for (var doc : manager.getUnsavedDocuments()) {
                 var file = manager.getFile(doc);
@@ -54,7 +70,7 @@ final class EditorSave {
     }
 
     static void mergedFile(VirtualFile file) {
-        saveContext().accept(() -> {
+        onEditorThread(() -> {
             FileDocumentManager manager = FileDocumentManager.getInstance();
             var doc = manager.getCachedDocument(file);
             if (doc == null) return;

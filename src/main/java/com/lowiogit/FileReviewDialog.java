@@ -22,6 +22,22 @@ final class FileReviewDialog extends DialogWrapper {
         init();
     }
 
+    static boolean confirmAmend(Project project, String head, List<GitCliRunner.ChangedFile> selected, boolean indexOnly) {
+        if (head == null || "(initial)".equals(head)) {
+            com.intellij.openapi.ui.Messages.showInfoMessage(project, "请刷新并确认已有提交。", "无法修正提交");
+            return false;
+        }
+        String title = "修正最近一次提交 " + head.substring(0, Math.min(12, head.length()));
+        if (selected.isEmpty()) {
+            if (indexOnly) return false;
+            return com.intellij.openapi.ui.Messages.showYesNoDialog(project, "仅修改提交说明，保留全部暂存和工作区改动。继续吗？",
+                    title, com.intellij.openapi.ui.Messages.getWarningIcon()) == com.intellij.openapi.ui.Messages.YES;
+        }
+        return new FileReviewDialog(project, title, indexOnly ? "以以下文件的暂存内容修正提交。" : "以以下文件的工作区内容修正提交。",
+                selected.stream().map(f -> f.oldPath == null ? f.path : f.oldPath + " → " + f.path).toList(),
+                "确认修正提交").showAndGet();
+    }
+
     @Override
     protected JComponent createCenterPanel() {
         JPanel panel = new JPanel(new BorderLayout(0, 10));

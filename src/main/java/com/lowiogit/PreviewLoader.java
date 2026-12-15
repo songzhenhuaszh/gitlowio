@@ -5,13 +5,13 @@ import javax.swing.Timer;
 import java.nio.file.Path;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 /** 一个窗口只允许一个后台读取和一个可替换的待处理请求。调度状态由 EDT 管理。 */
 final class PreviewLoader {
     private final Path root;
     private final Executor executor;
-    private final Consumer<String> display;
+    private final BiConsumer<DiffPreview, DiffTiming> display;
     private final DiffCache cache = new DiffCache();
     private final Timer pause = new Timer(65, event -> startPending());
     private volatile long generation;
@@ -19,19 +19,26 @@ final class PreviewLoader {
     private Runnable pending;
     private long lastSelection;
 
-    PreviewLoader(Path root, Executor executor, Consumer<String> display) {
+    PreviewLoader(Path root, Executor executor, BiConsumer<DiffPreview, DiffTiming> display) {
         this.root = root;
         this.executor = executor;
         this.display = display;
         pause.setRepeats(false);
     }
 
+    DiffCache cache() { return cache; }
+
     void clear() {
+        cancelSelection();
+        cache.clear();
+    }
+
+    // A change of filter/list invalidates the displayed selection, not the stamped cache.
+    void cancelSelection() {
         ++generation;
         pending = null;
         lastSelection = 0;
         pause.stop();
-        cache.clear();
     }
 
     void select(String branch, GitCliRunner.ChangedFile file) {
@@ -39,23 +46,24 @@ final class PreviewLoader {
     }
 
     void select(String branch, GitCliRunner.ChangedFile file, GitCliRunner.DiffKind kind) {
+        long now = System.nanoTime();
         long request = ++generation;
         pending = () -> {
             if (request != generation) {
-                SwingUtilities.invokeLater(() -> complete(request, null));
+                SwingUtilities.invokeLater(() -> complete(request, null, null));
                 return;
             }
-            String result;
+            var timing = new DiffTiming(now, false, kind);
+            DiffPreview result;
             try {
-                result = cache.preview(root, branch, file, kind, () -> request == generation);
+                result = cache.load(root, branch, file, kind, () -> request == generation, false, timing);
             } catch (Exception ex) {
                 if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
-                result = "读取 Diff 失败: " + ex.getMessage();
+                result = DiffPreview.text("读取 Diff 失败  " + ex.getMessage());
             }
-            String text = result;
-            SwingUtilities.invokeLater(() -> complete(request, text));
+            DiffPreview text = result;
+            SwingUtilities.invokeLater(() -> complete(request, text, timing));
         };
-        long now = System.nanoTime();
         boolean rapid = lastSelection != 0 && now - lastSelection < TimeUnit.MILLISECONDS.toNanos(125);
         lastSelection = now;
         pause.stop();
@@ -71,9 +79,9 @@ final class PreviewLoader {
         executor.execute(task);
     }
 
-    private void complete(long request, String text) {
+    private void complete(long request, DiffPreview text, DiffTiming timing) {
         busy = false;
-        if (request == generation && text != null) display.accept(text);
+        if (request == generation && text != null) display.accept(text, timing);
         if (!pause.isRunning()) startPending();
     }
 }

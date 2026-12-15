@@ -30,7 +30,16 @@ $sources = (Get-ChildItem "$PSScriptRoot\src\main\java" -Recurse -Filter '*.java
 & $javac --release 17 -encoding UTF-8 -proc:none -cp $lib -d $classes $sources
 if ($LASTEXITCODE) { throw 'Compilation failed.' }
 Copy-Item -Path "$PSScriptRoot\src\main\resources\*" -Destination $classes -Recurse
-[IO.Compression.ZipFile]::CreateFromDirectory($classes, $jar)
+$jarArchive = [IO.Compression.ZipFile]::Open($jar, 'Create')
+try {
+    $baseLen = $classes.TrimEnd('\').Length + 1
+    foreach ($f in (Get-ChildItem -Path $classes -Recurse -File)) {
+        $entryName = $f.FullName.Substring($baseLen) -replace '\\', '/'
+        $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($jarArchive, $f.FullName, $entryName)
+    }
+} finally {
+    $jarArchive.Dispose()
+}
 if ($Test) {
     $tests = (Get-ChildItem "$PSScriptRoot\src\test\java" -Recurse -Filter '*.java').FullName
     & $javac --release 17 -encoding UTF-8 -proc:none -cp "$jar;$lib" -d "$work\tests" $tests
@@ -39,7 +48,7 @@ if ($Test) {
     try {
         foreach ($item in (Get-ChildItem Env:GIT_*)) {
             $saved[$item.Name] = $item.Value
-            [Environment]::SetEnvironmentVariable($item.Name, $null, 'Process')
+            Remove-Item -LiteralPath ("Env:" + $item.Name)
         }
         $env:GIT_CONFIG_GLOBAL = "$work\isolated-config"
         $env:GIT_CONFIG_NOSYSTEM = '1'
@@ -49,7 +58,7 @@ if ($Test) {
         if ($LASTEXITCODE) { throw 'Integration tests failed.' }
     } finally {
         foreach ($item in (Get-ChildItem Env:GIT_*)) {
-            [Environment]::SetEnvironmentVariable($item.Name, $null, 'Process')
+            Remove-Item -LiteralPath ("Env:" + $item.Name)
         }
         foreach ($key in $saved.Keys) {
             [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process')

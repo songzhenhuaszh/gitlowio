@@ -1,12 +1,14 @@
 <idea-plugin>
     <id>com.lowiogit.guard</id>
     <name>Low-IO Git Guard (低 IO Git 助手)</name>
-    <version>1.0.7</version>
+    <version>1.0.21</version>
     <vendor>Local Dev Tools</vendor>
 
     <description><![CDATA[
     <p>专为企业/银行内网 Windows 环境（兼容 <b>IntelliJ IDEA</b> 与 <b>Rebased</b>）设计的低 IO Git 插件。插件不会控制终端扫描策略。</p>
     <ul>
+      <li><b>提交前对比</b>　普通文本按需加载 IDEA 原生只读 Diff，双击文件名可独立查看。</li>
+      <li><b>变更列表 (Changelist)</b>：按工作树和分支在本机分类，按组筛选、核对与提交改动。</li>
       <li><b>可选低 IO 设置</b>：关闭后台定时 Fetch、关闭 VcsLog 全量磁盘索引、关闭切窗口自动全盘扫盘、将并发 Fetch 线程限制为 1。</li>
       <li><b>低 IO 快速提交/推送面板</b>：调用配置的 Git，保留仓库 hooks 和签名，支持勾选文件、单文件 Diff 预览、UTF-8 提交说明与上游分支推送。</li>
       <li><b>单分支低 IO 拉取</b>：仅执行 <code>git pull --no-tags</code> 拉取当前分支，避免扫全量历史分支与标签。</li>
@@ -23,8 +25,13 @@
 
     <extensions defaultExtensionNs="com.intellij">
         <applicationService serviceImplementation="com.lowiogit.LowIoSettingsState"/>
+        <applicationService serviceImplementation="com.lowiogit.ChangeLists"/>
         <postStartupActivity implementation="com.lowiogit.LowIoStartupActivity"/>
         <notificationGroup id="Low-IO Git Guard" displayType="BALLOON"/>
+        <toolWindow id="Low-IO Git"
+                    anchor="bottom"
+                    icon="AllIcons.Vcs.Branch"
+                    factoryClass="com.lowiogit.LowIoToolWindowFactory"/>
     </extensions>
 
     <actions>
@@ -55,6 +62,13 @@
                 <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
             </action>
 
+            <action id="LowIoGitGuard.Blame"
+                    class="com.lowiogit.BlameAction"
+                    text="查看文件 Blame / 逐行追溯 (Low-IO Git)...">
+                <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+                <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            </action>
+
             <action id="LowIoGitGuard.StageCurrentFile"
                     class="com.lowiogit.StageCurrentFileAction"
                     text="仅暂存当前/选中文件 (Git CLI / git add)"
@@ -63,6 +77,12 @@
                 <add-to-group group-id="EditorPopupMenu" anchor="last"/>
                 <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
             </action>
+
+            <action id="LowIoGitGuard.Fetch"
+                    class="com.lowiogit.FetchAction"
+                    text="低 IO Fetch (--no-tags)"
+                    icon="AllIcons.Vcs.Fetch"
+                    description="仅拉取当前分支的远端引用，不拉取全量 Tag"/>
 
             <action id="LowIoGitGuard.SingleBranchPull"
                     class="com.lowiogit.SingleBranchPullAction"
@@ -74,7 +94,7 @@
                     class="com.lowiogit.LowIoMergeAction"
                     text="合并分支 / 解决冲突 (Git CLI + 三栏合并)..."
                     icon="AllIcons.Vcs.Merge"
-                    description="使用 Git CLI 合并分支，冲突时调用 IDEA 原生三栏可视化合并窗口解决"/>
+                    description="使用 Git CLI 合并分支，可逐块轻量合并或使用 IDEA 原生三栏"/>
 
             <separator/>
 
@@ -86,8 +106,8 @@
 
             <action id="LowIoGitGuard.ApplySystemGitConfig"
                     class="com.lowiogit.ApplySystemGitConfigAction"
-                    text="配置本机 Git 低 IO 参数 (untrackedCache/fscache)"
-                    description="选择仓库级或全局 Git 缓存设置"/>
+                    text="配置本机 Git 低 IO 参数 (缓存 / Wincred)"
+                    description="选择缓存范围，可选切换或移除 Windows 全局 Wincred 凭据助手"/>
         </group>
 
         <!-- 顶部主工具栏直达按钮（同时兼容 New UI 与 Classic UI） -->

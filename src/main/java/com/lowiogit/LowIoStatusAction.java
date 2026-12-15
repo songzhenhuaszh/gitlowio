@@ -29,15 +29,19 @@ public class LowIoStatusAction extends AnAction implements DumbAware {
             return;
         }
         String report = LowIoEnforcer.buildStatusReport(project);
-        String[] options = {"开启低 IO，保留原生快捷键", "开启并接管 Git 操作", "停用并恢复快照", "关闭"};
+        String[] options = {"开启低 IO，保留原生快捷键", "开启并接管 Git 操作", "查看耗时日志…", "停用并恢复快照", "关闭"};
         int choice = Messages.showDialog(
                 project,
                 report,
                 "Low-IO Git Guard 状态",
                 options,
-                3,
+                4,
                 Messages.getInformationIcon()
         );
+        if (choice == 2) {
+            new PerfLogDialog(project).show();
+            return;
+        }
         LowIoSettingsState service = LowIoSettingsState.getInstance();
         if (service == null) return;
         var state = service.getState();
@@ -47,7 +51,7 @@ public class LowIoStatusAction extends AnAction implements DumbAware {
             state.takeOverNativeGitActions = choice == 1;
             LowIoEnforcer.applyLowIo(project);
             Notifier.info(project, "Low-IO Git Guard", "已应用低 IO 设置。保留自动保存、Git hooks 和签名配置。");
-        } else if (choice == 2) {
+        } else if (choice == 3) {
             boolean saved = !state.originalSettings.isEmpty() || !state.incomingByProject.isEmpty();
             state.lowIoEnabled = false;
             state.pureGitExeOnly = false;

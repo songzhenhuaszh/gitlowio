@@ -39,11 +39,34 @@ final class ChangedFileTableModel extends AbstractTableModel {
 
     private final List<Row> rows = new ArrayList<>();
     private final List<Row> visible = new ArrayList<>();
-    private final String[] cols = {"选", "状态", "文件路径"};
+    private final String[] cols = {"选", "状态", "文件路径", "变更列表"};
+    private ChangeLists.Board board;
+    private String listId = ChangeLists.DEFAULT;
+    private java.util.Map<String, String> names = java.util.Map.of();
     private Group group = Group.ALL;
     private String query = "";
     private int checkedCount;
     int checkedCount() { return checkedCount; }
+
+    void changeList(ChangeLists.Board next, String id, List<ChangedFile> updated) {
+        if (board != next) {
+            rows.clear();
+            board = next;
+        }
+        listId = id;
+        names = board.names();
+        if (updated == null) filter(group, query);
+        else setFiles(updated);
+    }
+
+    boolean multipleLists() { return names.size() > 1; }
+
+    java.util.Map<String, Integer> listCounts() {
+        var result = new HashMap<String, Integer>();
+        for (Row row : rows) result.merge(board.owner(row.file.path), 1, Integer::sum);
+        result.put(ChangeLists.ALL, rows.size());
+        return result;
+    }
 
     void setFiles(List<ChangedFile> files) {
         var previous = new HashMap<String, Boolean>();
@@ -63,6 +86,7 @@ final class ChangedFileTableModel extends AbstractTableModel {
         visible.clear();
         checkedCount = 0;
         for (Row row : rows) {
+            if (board != null && !ChangeLists.ALL.equals(listId) && !listId.equals(board.owner(row.file.path))) continue;
             if (!group.matches(row.file) || !row.search.contains(query)) continue;
             visible.add(row);
             if (row.checked) checkedCount++;
@@ -99,6 +123,7 @@ final class ChangedFileTableModel extends AbstractTableModel {
     @Override public boolean isCellEditable(int row, int col) { return col == 0 && !at(row).isConflict(); }
     @Override public Object getValueAt(int row, int col) {
         Row r = visible.get(row);
+        if (col == 3) return board == null ? ChangeLists.DEFAULT_NAME : names.get(board.owner(r.file.path));
         return col == 0 ? r.checked : col == 1 ? r.file.status : r.path;
     }
     @Override public void setValueAt(Object value, int row, int col) {

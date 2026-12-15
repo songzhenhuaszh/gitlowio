@@ -119,7 +119,7 @@ public final class LowIoEnforcer {
         sb.append("Git 自动维护抑制（保留 hooks 和签名）: ")
                 .append(cfg.pureGitExeOnly ? "已开启" : "已关闭")
                 .append('\n');
-        sb.append("接管原生 Git 按钮与快捷键 (Ctrl+K 提交 / Ctrl+T 拉取 / Git.Add): ")
+        sb.append("接管原生 Git 按钮与快捷键 (提交/推送/拉取/Fetch/暂存/分支/Stash/合并): ")
                 .append(cfg.lowIoEnabled && cfg.takeOverNativeGitActions ? "已请求接管" : "未接管 (走原生)")
                 .append('\n');
         sb.append("Git 可执行文件: ").append(resolveSystemGitExecutable()).append('\n');

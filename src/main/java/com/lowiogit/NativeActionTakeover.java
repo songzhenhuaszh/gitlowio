@@ -33,12 +33,20 @@ public final class NativeActionTakeover {
                 INSTALLED.set(false);
                 return;
             }
-            wrapAction(am, "CheckinProject", new QuickCommitAction());
+            QuickCommitAction quickCommit = new QuickCommitAction();
+            wrapAction(am, "CheckinProject", quickCommit);
+            wrapAction(am, "Vcs.Push", quickCommit);
             wrapAction(am, "Vcs.UpdateProject", new SingleBranchPullAction());
+            wrapAction(am, "Git.Fetch", new FetchAction());
             wrapAction(am, "Git.Add", new StageCurrentFileAction());
+            RepositoryAction repoAction = new RepositoryAction();
+            wrapAction(am, "Git.Branches", repoAction);
+            wrapAction(am, "Git.Stash", repoAction);
+            wrapAction(am, "Git.Unstash", repoAction);
             LowIoMergeAction mergeAction = new LowIoMergeAction();
             wrapAction(am, "Git.Merge", mergeAction);
             wrapAction(am, "Git.ResolveConflicts", mergeAction);
+            wrapAction(am, "Annotate", new BlameAction());
         } catch (Throwable ignored) {
             INSTALLED.set(false);
         }

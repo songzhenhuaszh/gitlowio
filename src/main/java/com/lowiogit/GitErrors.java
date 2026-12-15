@@ -3,6 +3,15 @@ package com.lowiogit;
 import java.util.Locale;
 
 final class GitErrors {
+    static boolean isNonFastForward(String error) {
+        if (error == null || error.isBlank()) return false;
+        String s = error.toLowerCase(Locale.ROOT);
+        return s.contains("non-fast-forward") || s.contains("fetch first")
+                || s.contains("updates were rejected")
+                || s.contains("tip of your current branch is behind")
+                || error.contains("远端有更新");
+    }
+
     static String describe(String error) {
         if (error == null || error.isBlank()) return "Git 操作未完成，请核对仓库状态。";
         String s = error.toLowerCase(Locale.ROOT);
